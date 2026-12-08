@@ -26,7 +26,7 @@ jobs:
       - run: python -m pip install -r requirements-build.txt
       - run: python packaging/build_release.py
       - run: python packaging/export_source.py
-      - run: python -B -m unittest -v test_broadcast test_bot
+      - run: python -B -m unittest -v test_broadcast test_bot test_freevpn
       - run: python -B packaging/test_package.py -v
       - run: bash -n install.sh
       - name: Publish release assets

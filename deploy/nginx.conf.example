@@ -1,0 +1,17 @@
+# Replace vpn.example.com with your domain, then run:
+# sudo certbot --nginx -d vpn.example.com
+# Keep 127.0.0.1:18935 consistent with WEB_PORT in the bot's config.env.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name vpn.example.com;
+    client_max_body_size 64k;
+    location / {
+        proxy_pass http://127.0.0.1:18935;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;
+    }
+}

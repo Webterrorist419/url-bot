@@ -24,6 +24,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+from freevpn.telegram import VPNMixin
+from freevpn.errors import VPNError
 
 
 LOG = logging.getLogger("url_bot")
@@ -54,12 +56,12 @@ def read_config(path: Path = CONFIG_PATH) -> dict[str, str]:
                 continue
             key, separator, value = line.partition("=")
             key, value = key.strip(), value.strip()
-            if not separator or key not in {"BOT_TOKEN", "ADMIN_ID", "DATABASE_PATH"}:
+            if not separator or key not in {"BOT_TOKEN", "ADMIN_ID", "DATABASE_PATH", "WEB_PORT", "WEB_PUBLIC_URL"}:
                 continue
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                 value = value[1:-1]
             values[key] = value
-    for key in ("BOT_TOKEN", "ADMIN_ID", "DATABASE_PATH"):
+    for key in ("BOT_TOKEN", "ADMIN_ID", "DATABASE_PATH", "WEB_PORT", "WEB_PUBLIC_URL"):
         if key in os.environ:
             values[key] = os.environ[key]
     return values
@@ -219,7 +221,7 @@ class TelegramAPI:
         request = Request(
             f"https://api.telegram.org/bot{self.token}/{method}",
             data=json.dumps(params, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "URLBot/1.5.0"},
+            headers={"Content-Type": "application/json", "User-Agent": "URLBot/2.0.0"},
         )
         timeout = int(params.get("timeout", 0)) + 15
         for attempt in range(attempts):
@@ -267,14 +269,19 @@ def keyboard(rows: list) -> dict:
     return {"inline_keyboard": rows}
 
 
-class TelegramBot:
-    def __init__(self, api: TelegramAPI, db: Database, admin_id: int):
+class TelegramBot(VPNMixin):
+    def __init__(self, api: TelegramAPI, db: Database, admin_id: int, vpn=None):
         self.api, self.db, self.admin_id = api, db, admin_id
+        self.vpn = vpn
 
-    def main_keyboard(self, lang: str, admin: bool = False) -> dict:
+    def main_keyboard(self, lang: str, admin: bool = False, *, links: bool = False) -> dict:
+        if self.vpn is not None and not links:
+            return self.vpn_main_keyboard(lang, admin)
         rows = []
         for n in range(1, BUTTON_COUNT + 1):
             url = self.db.get(f"button{n}_url")
+            if self.vpn is not None and url == 'https://example.com':
+                continue
             if self.db.get(f"button{n}_enabled") == "1" and valid_url(url):
                 button = {"text": self.db.get(f"button{n}_label_{lang}"), "url": url}
                 style = self.db.get(f"button{n}_style")
@@ -442,6 +449,8 @@ class TelegramBot:
         if not self.db.has_language(user_id) or action == "language:choose":
             self.show_languages(user_id)
             return
+        if self.vpn is not None and self.vpn_message(message, command, action):
+            return
         if user_id != self.admin_id:
             self.has_access(user_id)
             return
@@ -506,6 +515,13 @@ class TelegramBot:
             self.api.call("answerCallbackQuery", callback_query_id=query["id"])
             return
         lang = self.db.language(user_id)
+        if self.vpn is not None and isinstance(data, str) and data.startswith(('vpn_', 'vpni:')):
+            if not self.db.has_language(user_id) or self.db.state(user_id) == 'language:choose':
+                self.api.call('answerCallbackQuery', callback_query_id=query['id'])
+                self.show_languages(user_id)
+            else:
+                self.vpn_callback(query)
+            return
         language_actions = {"language", *(f"language_{code}" for code in LANGUAGES)}
         if data not in language_actions | {"home", "check_subscription"} and user_id != self.admin_id:
             self.api.call("answerCallbackQuery", callback_query_id=query["id"], text=pick(lang, "Нет доступа.", "Access denied.", '无访问权限。', 'دسترسی ندارید.'))
@@ -585,7 +601,8 @@ class TelegramBot:
                 self.db.put("subscription_enabled", "1")
             self.show_subscription(user_id)
         elif data == "admin":
-            self.send(user_id, pick(lang, "Админ меню:", "Admin menu:", '管理菜单：', 'منوی مدیریت:'), self.admin_keyboard(lang))
+            self.send(user_id, pick(lang, "Админ меню:", "Admin menu:", '管理菜单：', 'منوی مدیریت:'),
+                      self.vpn_admin_keyboard(lang) if self.vpn is not None else self.admin_keyboard(lang))
         elif data == "stats":
             self.show_stats(user_id)
         elif data == "reset":
@@ -787,10 +804,19 @@ class TelegramBot:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if sys.argv[1:] == ['--self-check']:
+        from freevpn.web import STATIC, ASSETS
+        for name, _ in ASSETS.values():
+            if not (STATIC / name).is_file() or not (STATIC / name).stat().st_size:
+                LOG.error('Missing Mini App asset: %s', name)
+                return 1
+        print(json.dumps({'version': '2.0.0', 'miniapp_assets': len(ASSETS)}))
+        return 0
     if sys.version_info < (3, 10):
         LOG.error("Python 3.10 or newer is required.")
         return 1
     db = None
+    vpn = web = None
     try:
         config = read_config()
         token = config.get("BOT_TOKEN", "").strip()
@@ -807,13 +833,31 @@ def main() -> int:
             signal.signal(signum, lambda *_: STOP.set())
         me = api.call("getMe")
         api.call("deleteWebhook", drop_pending_updates=False)
+        from freevpn.service import FreeVPN
+        from freevpn.web import start_server
+        from freevpn.panels import safe_url
+        vpn = FreeVPN(database_path(config.get('DATABASE_PATH', '').strip()), api, int(admin), token)
+        if config.get('WEB_PUBLIC_URL') and not vpn.store.settings().get('vpn_public_url'):
+            vpn.store.put({'vpn_public_url': safe_url(config['WEB_PUBLIC_URL'], origin=True)})
+        if vpn.store.settings().get('vpn_public_url'):
+            vpn.public_url(int(admin), vpn.store.settings()['vpn_public_url'])
+        port = int(config.get('WEB_PORT') or 18935)
+        if not 1024 <= port <= 65535:
+            raise ValueError('WEB_PORT must be between 1024 and 65535')
+        web = start_server(vpn, port)
+        vpn.start_worker()
         LOG.info("Bot @%s started", me.get("username", ""))
-        TelegramBot(api, db, int(admin)).run()
+        TelegramBot(api, db, int(admin), vpn).run()
         return 0
-    except (OSError, ValueError, sqlite3.Error, TelegramError) as error:
+    except (OSError, ValueError, sqlite3.Error, TelegramError, VPNError) as error:
         LOG.error("%s", error)
         return 1
     finally:
+        if web is not None:
+            web.shutdown()
+            web.server_close()
+        if vpn is not None:
+            vpn.close()
         if db is not None:
             db.close()
 

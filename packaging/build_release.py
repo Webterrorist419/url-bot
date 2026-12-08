@@ -11,7 +11,7 @@ import subprocess
 import sys
 import sysconfig
 
-from build_deb import ROOT, build, sha256
+from build_deb import ROOT, build, sha256, source_fingerprint
 
 
 def main():
@@ -21,12 +21,14 @@ def main():
         if not shutil.which(command):
             raise SystemExit('Missing build tool: ' + command)
     version = (ROOT / 'VERSION').read_text().strip()
+    source_before = source_fingerprint()
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('VERSION must contain a numeric MAJOR.MINOR.PATCH version')
     build_dir = ROOT / '.build/release'
     subprocess.run([
         sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
         '--onefile', '--noupx', '--name', 'bot-linux-x86_64',
+        '--add-data', str(ROOT / 'freevpn/static') + ':freevpn/static',
         '--distpath', str(build_dir / 'dist'), '--workpath', str(build_dir / 'work'),
         '--specpath', str(build_dir), str(ROOT / 'bot.py'),
     ], cwd=ROOT, check=True)
@@ -59,12 +61,14 @@ def main():
     distribution = importlib.metadata.distribution('pyinstaller')
     pyinstaller_license = next(path for path in distribution.files if str(path).endswith('/COPYING.txt'))
     shutil.copyfile(distribution.locate_file(pyinstaller_license), licenses / 'PyInstaller-COPYING.txt')
+    if source_before != source_fingerprint():
+        raise ValueError('Runtime sources changed during the build; rebuild the binary.')
     manifest = {
         'version': version,
         'python': platform.python_version(),
         'pyinstaller': distribution.version,
         'minimum_glibc': minimum_glibc,
-        'source_sha256': sha256(ROOT / 'bot.py'),
+        'source_sha256': source_fingerprint(),
         'binary_sha256': sha256(binary),
     }
     (ROOT / '.build/release-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

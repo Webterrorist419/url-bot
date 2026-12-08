@@ -123,14 +123,19 @@ class PackageTests(unittest.TestCase):
             binary = root / 'usr/lib/url-bot/bot-linux-x86_64'
             self.assertEqual(hashlib.sha256(binary.read_bytes()).digest(), hashlib.sha256((ROOT / 'bot-linux-x86_64').read_bytes()).digest())
             config = root / 'etc/url-bot/config.env'
-            self.assertEqual(config.read_text(), 'BOT_TOKEN=\nADMIN_ID=\nDATABASE_PATH=/var/lib/url-bot/bot.sqlite3\n')
+            self.assertEqual(config.read_text(), 'BOT_TOKEN=\nADMIN_ID=\nDATABASE_PATH=/var/lib/url-bot/bot.sqlite3\nWEB_PORT=18935\nWEB_PUBLIC_URL=\n')
             self.assertEqual(config.stat().st_mode & 0o777, 0o640)
             document = root / 'usr/share/doc/url-bot'
             self.assertEqual((document / 'source/bot.py').read_bytes(), (ROOT / 'bot.py').read_bytes())
             self.assertEqual((document / 'copyright').read_bytes(), (ROOT / 'LICENSE').read_bytes())
             manifest = json.loads((document / 'build.json').read_text())
             self.assertEqual(manifest['binary_sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
-            self.assertEqual(manifest['source_sha256'], hashlib.sha256((ROOT / 'bot.py').read_bytes()).hexdigest())
+            from build_deb import source_fingerprint
+            self.assertEqual(manifest['source_sha256'], source_fingerprint())
+            self.assertTrue((document / 'source/freevpn/static/index.html').is_file())
+            self.assertTrue((document / 'source/freevpn/service.py').is_file())
+            checked = json.loads(subprocess.check_output([str(binary), '--self-check'], text=True))
+            self.assertEqual(checked, {'version': (ROOT / 'VERSION').read_text().strip(), 'miniapp_assets': 5})
             for name in ('Python-LICENSE.txt', 'PyInstaller-COPYING.txt'):
                 self.assertGreater((document / 'licenses' / name).stat().st_size, 100)
             for script in ('postinst', 'prerm', 'postrm'):

@@ -20,7 +20,7 @@ def read_config():
     if CONFIG.exists():
         for line in CONFIG.read_text(encoding='utf-8').splitlines():
             key, sep, value = line.partition('=')
-            if sep and key in {'BOT_TOKEN', 'ADMIN_ID', 'DATABASE_PATH'}:
+            if sep and key in {'BOT_TOKEN', 'ADMIN_ID', 'DATABASE_PATH', 'WEB_PORT', 'WEB_PUBLIC_URL'}:
                 values[key] = value.strip()
     return values
 
@@ -54,6 +54,11 @@ def configure(field):
         admin = input('Telegram ID администратора [{}]: '.format(admin)).strip() or admin
         if not re.fullmatch(r'[1-9][0-9]*', admin) or int(admin) > 2**63 - 1:
             raise ValueError('Некорректный ID. Настройки не изменены.')
+    elif field == 'web_port':
+        value = input('Порт мини-приложения [{}]: '.format(old.get('WEB_PORT', '18935'))).strip() or old.get('WEB_PORT', '18935')
+        if not value.isascii() or not value.isdecimal() or not 1024 <= int(value) <= 65535:
+            raise ValueError('Укажите порт от 1024 до 65535.')
+        old['WEB_PORT'] = value
     else:
         raise ValueError('Неизвестная настройка.')
     values = {'BOT_TOKEN': token, 'ADMIN_ID': admin}
@@ -61,7 +66,8 @@ def configure(field):
     fd, temporary = tempfile.mkstemp(prefix='.config-', dir=str(CONFIG.parent))
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as stream:
-            stream.write('BOT_TOKEN={}\nADMIN_ID={}\nDATABASE_PATH={}\n'.format(token, admin, DATABASE))
+            stream.write('BOT_TOKEN={}\nADMIN_ID={}\nDATABASE_PATH={}\nWEB_PORT={}\nWEB_PUBLIC_URL={}\n'.format(
+                token, admin, DATABASE, old.get('WEB_PORT', '18935'), old.get('WEB_PUBLIC_URL', '')))
             stream.flush()
             os.fsync(stream.fileno())
             os.fchmod(stream.fileno(), 0o640)
@@ -124,7 +130,7 @@ def backup(destination):
 def menu():
     require_root()
     while True:
-        print('\nURL Bot\n1) Настроить токен бота\n2) Настроить ID администратора\n3) Состояние бота\n4) Перезапустить бота\n5) Остановить бота\n6) Запустить бота\n7) Последние логи\n8) Резервная копия базы\n9) Полностью удалить бота и все его данные\n0) Выход')
+        print('\nURL Bot — бесплатный VPN\n1) Настроить токен бота\n2) Настроить ID администратора\n3) Состояние бота\n4) Перезапустить бота\n5) Остановить бота\n6) Запустить бота\n7) Последние логи\n8) Резервная копия базы\n9) Полностью удалить бота и все его данные\n10) Порт мини-приложения\n0) Выход')
         choice = input('Выберите пункт: ').strip()
         if choice == '0':
             return 0
@@ -140,11 +146,13 @@ def menu():
                 subprocess.run(['journalctl', '-u', SERVICE, '-n', '80', '--no-pager'], check=False)
             elif choice == '8':
                 backup(input('Путь для нового файла .sqlite3: ').strip())
+            elif choice == '10':
+                configure('web_port')
             elif choice == '9':
                 if uninstall():
                     return 0
             else:
-                print('Нет такого пункта. Введите число от 0 до 9.')
+                print('Нет такого пункта. Введите число от 0 до 10.')
         except (OSError, ValueError, sqlite3.Error) as error:
             print('Ошибка: {}'.format(error), file=sys.stderr)
 

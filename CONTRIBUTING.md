@@ -7,7 +7,7 @@ SQLite files and generated binaries out of commits.
 Run the bot tests without a Telegram connection:
 
 ```bash
-python3 -B -m unittest -v test_broadcast test_bot
+python3 -B -m unittest -v test_broadcast test_bot test_freevpn
 ```
 
 On Linux, install `requirements-build.txt` into a virtual environment and run:

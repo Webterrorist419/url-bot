@@ -43,8 +43,8 @@ install_system_packages() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
   apt-get install -y python3 ca-certificates git
-  "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' || {
-    fail "$(trn 'Установщику нужен Python 3.8 или новее.' 'The installer requires Python 3.8 or newer.')"
+  "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || {
+    fail "$(trn 'Установщику нужен Python 3.10 или новее.' 'The installer requires Python 3.10 or newer.')"
   }
 }
 
@@ -183,6 +183,8 @@ try:
             ("BOT_TOKEN", values.get("BOT_TOKEN", "")),
             ("ADMIN_ID", values.get("ADMIN_ID", "")),
             ("DATABASE_PATH", str(target)),
+            ("WEB_PORT", values.get("WEB_PORT", "18935")),
+            ("WEB_PUBLIC_URL", values.get("WEB_PUBLIC_URL", "")),
         ):
             if any(character.isspace() for character in value):
                 raise ValueError(f"Whitespace is not allowed in {key}")
@@ -262,6 +264,24 @@ deploy_source() {
     rm -f -- "$APP_DIR/bot.py"
   else
     copy_if_different "$SOURCE_DIR/bot.py" "$APP_DIR/bot.py" 644
+    [[ -d "$SOURCE_DIR/freevpn/static" ]] || fail 'Missing freevpn source and Mini App assets.'
+    if [[ "$(realpath "$SOURCE_DIR/freevpn")" != "$(realpath -m "$APP_DIR/freevpn")" ]]; then
+      "$PYTHON" - "$SOURCE_DIR/freevpn" "$APP_DIR/freevpn" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+source, target = map(Path, sys.argv[1:])
+if target.is_symlink():
+    raise SystemExit('Refusing a linked application module directory')
+for path in source.rglob('*'):
+    if path.is_symlink():
+        raise SystemExit('Source modules must not contain symlinks')
+shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
+for path in target.rglob('*'):
+    path.chmod(0o755 if path.is_dir() else 0o644)
+target.chmod(0o755)
+PY
+    fi
     rm -f -- "$APP_DIR/bot-linux-x86_64"
   fi
   copy_if_different "$SOURCE_DIR/install.sh" "$APP_DIR/install.sh" 755

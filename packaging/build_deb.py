@@ -15,12 +15,25 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def runtime_sources():
+    return [ROOT / 'bot.py', *sorted(path for path in (ROOT / 'freevpn').rglob('*')
+                                    if path.is_file() and '__pycache__' not in path.parts
+                                    and path.suffix not in {'.pyc', '.pyo'})]
+
+
+def source_fingerprint():
+    digest = hashlib.sha256()
+    for path in runtime_sources():
+        digest.update(path.relative_to(ROOT).as_posix().encode() + b'\0' + path.read_bytes() + b'\0')
+    return digest.hexdigest()
+
+
 def build():
     version = (ROOT / 'VERSION').read_text().strip()
     binary = ROOT / 'bot-linux-x86_64'
     manifest = json.loads((ROOT / '.build/release-manifest.json').read_text())
     if (manifest['version'] != version
-            or manifest['source_sha256'] != sha256(ROOT / 'bot.py')
+            or manifest['source_sha256'] != source_fingerprint()
             or manifest['binary_sha256'] != sha256(binary)):
         raise ValueError('Build output is stale. Run python3 packaging/build_release.py.')
     header = binary.read_bytes()[:20]
@@ -44,7 +57,9 @@ def build():
             target.chmod(mode)
 
         copy(binary, 'usr/lib/url-bot/bot-linux-x86_64', 0o755)
-        copy(ROOT / 'bot.py', 'usr/share/doc/url-bot/source/bot.py')
+        for path in runtime_sources():
+            copy(path, 'usr/share/doc/url-bot/source/' + path.relative_to(ROOT).as_posix())
+        copy(ROOT / 'deploy/nginx.conf.example', 'usr/share/doc/url-bot/nginx.conf.example')
         copy(SOURCE / 'url-bot', 'usr/bin/url-bot', 0o755)
         copy(SOURCE / 'url-bot.service', 'usr/lib/systemd/system/url-bot.service')
         copy(SOURCE / 'README-deb.md', 'usr/share/doc/url-bot/README.md')
@@ -53,7 +68,7 @@ def build():
         copy(ROOT / '.build/release-manifest.json', 'usr/share/doc/url-bot/build.json')
         for license_file in sorted((ROOT / '.build/third-party').glob('*')):
             copy(license_file, 'usr/share/doc/url-bot/licenses/' + license_file.name)
-        write('etc/url-bot/config.env', 'BOT_TOKEN=\nADMIN_ID=\nDATABASE_PATH=/var/lib/url-bot/bot.sqlite3\n', 0o640)
+        write('etc/url-bot/config.env', 'BOT_TOKEN=\nADMIN_ID=\nDATABASE_PATH=/var/lib/url-bot/bot.sqlite3\nWEB_PORT=18935\nWEB_PUBLIC_URL=\n', 0o640)
         write('DEBIAN/conffiles', '/etc/url-bot/config.env\n')
         for script in ('postinst', 'prerm', 'postrm'):
             write('DEBIAN/' + script, (SOURCE / script).read_text(encoding='utf-8'), 0o755)
@@ -68,7 +83,7 @@ def build():
             'Maintainer: URL Bot contributors <maintainers@localhost>',
             'Depends: libc6 (>= {}), zlib1g, python3 (>= 3.8), ca-certificates, adduser, apt, sudo, init-system-helpers (>= 1.54~), systemd (>= 243)'.format(manifest['minimum_glibc']),
             'Installed-Size: {}'.format((size + 1023) // 1024),
-            'Description: Telegram link bot with broadcasts, subscription and SSH CLI',
+            'Description: Free personal 3x-ui VPN subscriptions with Telegram Mini App',
             ' Includes the Linux executable, systemd service, source and local CLI.',
             ' Run url-bot for a numbered Russian administration menu.',
             '',

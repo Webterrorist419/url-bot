@@ -18,7 +18,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -B -m unittest -v test_broadcast test_bot
+      - run: python -B -m unittest -v test_broadcast test_bot test_freevpn
+      - run: node --check freevpn/static/app.js && node --check freevpn/static/open-client.js
       - run: bash -n install.sh
       - run: python -B packaging/test_package.py CLITests -v
 

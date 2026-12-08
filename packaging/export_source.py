@@ -9,13 +9,13 @@ FILES = (
     '.gitattributes', '.gitignore', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE',
     'MIGRATION.md', 'README.md', 'THIRD_PARTY.md', 'VERSION', 'bot.py',
     'config.env.example', 'install.sh', 'requirements-build.txt',
-    'test_bot.py', 'test_broadcast.py',
+    'test_bot.py', 'test_broadcast.py', 'test_freevpn.py',
 )
 
 
 def main():
     sources = [ROOT / name for name in FILES]
-    for directory in ('packaging', '.github'):
+    for directory in ('packaging', '.github', 'freevpn', 'deploy'):
         sources.extend(path for path in (ROOT / directory).rglob('*')
                        if path.is_file() and '__pycache__' not in path.parts
                        and path.suffix not in {'.pyc', '.pyo'})
