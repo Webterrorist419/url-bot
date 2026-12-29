@@ -352,7 +352,49 @@ install_bot() {
   deploy_source
   echo "$(trn 'Бот установлен. Введите токен и Telegram ID администратора для запуска.' 'The bot is installed. Enter the token and administrator Telegram ID to start it.')"
   configure_credentials
+  finish_deploy
   echo "$(trn 'Управление ботом: sudo url-bot-admin' 'Manage the bot with: sudo url-bot-admin')"
+}
+
+finish_deploy() {
+  # Only retire unchanged modules installed by a previous run.
+  "$PYTHON" - "$APP_DIR" "$SOURCE_DIR" "$BOT_MODE" <<'PY' || echo 'Module cleanup skipped' >&2
+from pathlib import Path
+import hashlib, json, os, sys, tempfile
+app, source = map(Path, sys.argv[1:3])
+target = app / "freevpn"
+if app.resolve() != app or target.is_symlink():
+    raise SystemExit("Unsafe module path")
+manifest = app / ".installed-modules.json"
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+files = {}
+if sys.argv[3] == "python" and source.resolve() != app:
+    root = source / "freevpn"
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink() and path.suffix not in (".pyc", ".pyo") and "__pycache__" not in path.parts:
+            files[str(path.relative_to(root))] = digest(path)
+elif sys.argv[3] == "python":
+    sys.exit(0)
+if manifest.is_file() and not manifest.is_symlink():
+    old = json.loads(manifest.read_text())
+    for name in old.keys() - files.keys():
+        path = target / name
+        if path.resolve() != path or not path.is_relative_to(target) or not path.is_file():
+            continue
+        if digest(path) == old[name]:
+            path.unlink()
+for cache in target.rglob("__pycache__"):
+    if cache.resolve() == cache and cache.is_dir():
+        for bytecode in cache.glob("*.pyc"):
+            if bytecode.is_file() and not bytecode.is_symlink():
+                bytecode.unlink()
+with tempfile.NamedTemporaryFile(mode="w", dir=app, delete=False) as out:
+    json.dump(files, out)
+os.replace(out.name, manifest)
+PY
+  cleanup
+  TEMP_DIRS=()
 }
 
 update_bot() {
@@ -364,9 +406,11 @@ update_bot() {
   deploy_source
   if credentials_ready; then
     restart_bot
+    systemctl is-active --quiet "$SERVICE" || return 1
   else
     echo "$(trn 'Обновлено. Введите токен и ID в пункте 2 для запуска.' 'Updated. Enter the token and ID using option 2 to start the bot.')"
   fi
+  finish_deploy
 }
 
 backup_db() {
